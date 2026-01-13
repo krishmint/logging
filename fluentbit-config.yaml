@@ -1,0 +1,79 @@
+apiVersion: v1
+data:
+  fluent-bit.conf: |
+    [SERVICE]
+        Parsers_File  parsers.conf
+        Streams_File  streams.conf
+    [INPUT]
+        Name              tail
+        Tag               order
+        Path              /var/log/containers/log-app*.log
+        Parser            cri
+        DB                /var/log/flb_kube.db
+        Mem_Buf_Limit     256MB
+        DB.locking true
+        Rotate_Wait 30
+        Docker_Mode On
+        Docker_Mode_Flush 10
+        Skip_Long_Lines   On
+        Refresh_Interval  10
+    [FILTER]
+        Name parser
+        Match order
+        Parser docker
+        Key_Name log
+        Reserve_Data True
+    [OUTPUT]
+        Name   stdout
+        Match  states.ca
+        Format json_lines
+
+    [OUTPUT]
+        Name            es
+        Match           order
+    # Use the ClusterIP service name
+        Host            elasticsearch-master.fluentbit.svc.cluster.local
+        Port            9200
+        Suppress_Type_Name  On
+
+    # Authentication (Mandatory in 2026)
+        HTTP_User       elastic
+        HTTP_Passwd     4suqGBtKDZCbb2Ai
+
+    # Data Formatting
+        Logstash_Format On
+        Logstash_Prefix fluent-bit
+        Time_Key        @timestamp
+
+    # Networking & Security
+        tls             On
+        tls.verify      Off
+
+    # Reliability
+        Retry_Limit     5
+        Buffer_Size     5M
+  parsers.conf: |
+    [PARSER]
+        Name   dummy
+        Format json
+    [PARSER]
+        Name   docker
+        Format json
+
+    [PARSER]
+        Name   cri
+        Format regex
+        Regex  ^(?<time>[^ ]+) (?<stream>stdout|stderr) F (?<log>.*)$
+        Time_Key    time
+        Time_Format %Y-%m-%dT%H:%M:%S.%L
+  streams.conf: |
+    [STREAM_TASK]
+        Name    state_filter
+        Exec    CREATE STREAM CA_SALES WITH (tag='states.ca') AS SELECT * FROM TAG:'order*' WHERE state = 'CA';
+    [STREAM_TASK]
+        Name    state_filter_notca
+        Exec    CREATE STREAM NOTCA_SALES WITH (tag='states.notca') AS SELECT * FROM TAG:'order*' WHERE state <> 'CA';
+kind: ConfigMap
+metadata:
+  name: fluent-bit-config
+  namespace: fluentbit 
